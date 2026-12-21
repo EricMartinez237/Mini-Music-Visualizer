@@ -15,6 +15,7 @@ class AudioAnalyzer:
         attack_time: float = 0.03,
         release_time: float = 0.15,
         beat_cooldown_s: float = 0.15,
+        n_bands: int = 64,
     ) -> None:
         self.chunk_size = chunk_size
         # Constants de temps (en segons) del suavitzat que es fa a get_values():
@@ -53,6 +54,17 @@ class AudioAnalyzer:
         # Finestra de Hann: redueix la fuga espectral entre bandes
         self.window = np.hanning(self.chunk_size).astype(np.float32)
 
+        # Espectre per bandes (per a les barres): n_bands franges repartides en escala
+        # logarítmica de 30 Hz a 16 kHz, com sent l'oïda (cada barra ~ mateix interval musical)
+        self.n_bands = n_bands
+        self._setup_spectrum_bands(30.0, min(16000.0, self.rate / 2 - 1))
+        self.spec_t = np.zeros(n_bands, dtype=np.float32)   # valors normalitzats (fil d'àudio)
+        self.spec_s = np.zeros(n_bands, dtype=np.float32)   # valors suavitzats (renderer)
+        self.spec_ceil = None                               # sostre adaptatiu en dB
+        self.spec_range_db = 50.0                           # rang dinàmic visible
+        self.spec_tilt_db = 4.5                             # compensació dB per octava (els aguts tenen menys energia)
+        self._last_spec_get = None
+
         self.chunk_duration = self.chunk_size / self.rate
         self.bass_history = deque(maxlen=int(self.rate / self.chunk_size))
         # Cooldown del beat expressat en lectures senceres
@@ -84,6 +96,38 @@ class AudioAnalyzer:
             input_device_index=default_speakers["index"],
         )
         return stream, default_speakers
+
+    def _setup_spectrum_bands(self, f_low: float, f_high: float) -> None:
+        """Calcula quins bins de la FFT van a cada banda de l'espectre.
+
+        A les freqüències baixes les bandes logarítmiques són més estretes que un bin
+        de la FFT (~23 Hz), així que forcem que cada banda tingui com a mínim un bin.
+        """
+        bin_hz = self.rate / self.chunk_size
+        edges = np.geomspace(f_low, f_high, self.n_bands + 1) / bin_hz
+        idx = np.round(edges).astype(int)
+        idx[0] = max(idx[0], 1)
+        for i in range(1, len(idx)):
+            idx[i] = max(idx[i], idx[i - 1] + 1)
+        self.spec_edges = idx
+        lo, hi = idx[:-1], idx[1:]
+        self.spec_counts = (hi - lo).astype(np.float32)
+        centers_hz = np.sqrt(lo * hi) * bin_hz
+        self.spec_tilt = np.log2(centers_hz / 1000.0).astype(np.float32)
+
+    def _update_spectrum(self, fft_mag: np.ndarray) -> None:
+        """Energia de cada banda en dB, normalitzada a 0-1 respecte a un sostre adaptatiu."""
+        e = self.spec_edges
+        sums = np.add.reduceat(fft_mag[e[0]:e[-1]], e[:-1] - e[0])
+        db = 20.0 * np.log10(sums / self.spec_counts + 1e-9) + self.spec_tilt_db * self.spec_tilt
+        peak = float(db.max())
+        if self.spec_ceil is None or peak > self.spec_ceil:
+            self.spec_ceil = peak if self.spec_ceil is None else self.spec_ceil + (peak - self.spec_ceil) * 0.5
+        else:
+            self.spec_ceil -= 0.15   # el sostre baixa a poc a poc (~3 dB/s) quan la música baixa
+        norm = np.clip((db - (self.spec_ceil - self.spec_range_db)) / self.spec_range_db, 0.0, 1.0)
+        with self.lock:
+            self.spec_t = norm.astype(np.float32)
 
     def _band_energy(
         self, fft_magnitudes: np.ndarray, low_hz: float, high_hz: float
@@ -117,6 +161,8 @@ class AudioAnalyzer:
 
         # Transformada Ràpida de Fourier (Temps -> Freqüència), amb finestra de Hann
         fft_mag = np.abs(np.fft.rfft(audio * self.window))
+
+        self._update_spectrum(fft_mag)
 
         # Extracció de bandes
         bass = self._band_energy(fft_mag, 20, 250)
@@ -209,6 +255,23 @@ class AudioAnalyzer:
             smoothed.append(current + (target - current) * k)
         self.bass_s, self.mid_s, self.treble_s = smoothed
         return self.bass_s, self.mid_s, self.treble_s
+
+    def get_spectrum(self) -> np.ndarray:
+        """Retorna l'espectre suavitzat (n_bands valors 0-1, de greus a aguts).
+
+        Mateix suavitzat attack/release que get_values(), però per a totes les bandes alhora.
+        """
+        now = time.perf_counter()
+        dt = 0.0 if self._last_spec_get is None else min(now - self._last_spec_get, 0.1)
+        self._last_spec_get = now
+        k_up = 1.0 - math.exp(-dt / self.attack_time)
+        k_down = 1.0 - math.exp(-dt / self.release_time)
+
+        with self.lock:
+            target = self.spec_t
+        k = np.where(target > self.spec_s, k_up, k_down).astype(np.float32)
+        self.spec_s = self.spec_s + (target - self.spec_s) * k
+        return self.spec_s.copy()
 
     def close(self) -> None:
         """Allibera els recursos del sistema d'àudio."""

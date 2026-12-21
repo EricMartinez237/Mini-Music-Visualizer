@@ -109,8 +109,8 @@ class BaseRenderer(ABC):
         return True
 
     @abstractmethod
-    def render(self, bass: float, mid: float, treble: float, beat: bool) -> None:
-        """Mètode abstracte"""
+    def render(self, bass: float, mid: float, treble: float, beat: bool, spectrum=None) -> None:
+        """Mètode abstracte. 'spectrum' és l'espectre per bandes (array 0-1, de greus a aguts)."""
         pass
 
     def close(self) -> None:

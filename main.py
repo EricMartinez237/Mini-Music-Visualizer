@@ -51,9 +51,10 @@ def main():
             # 2. Captura i Processament DSP
             bass, mid, treble = analyzer.get_values()
             beat = analyzer.get_beat()
+            spectrum = analyzer.get_spectrum()
 
             # 3. Presentació / Renderitzat
-            renderer.render(bass, mid, treble, beat)
+            renderer.render(bass, mid, treble, beat, spectrum)
     finally:
         # Garantim l'alliberament net de recursos
         analyzer.close()

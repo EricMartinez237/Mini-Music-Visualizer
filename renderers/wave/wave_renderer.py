@@ -27,7 +27,7 @@ class WaveRenderer(BaseRenderer):
         band = pygame.transform.average_color(self.background, (0, height // 3, width, height // 3))
         self.bg_color = tuple(band[:3])
 
-    def render(self, bass: float, mid: float, treble: float, beat: bool) -> None:
+    def render(self, bass: float, mid: float, treble: float, beat: bool, spectrum=None) -> None:
         """Dibuixa un fotograma complet: onada principal, ecos retardats, bombolles i rastre del fotograma anterior."""
         # El fons només canvia quan alguna esfera s'ha mogut un píxel
         new_bg = self.aero.update(time.perf_counter() - self.start_time)
