@@ -9,6 +9,7 @@ from audio.audio_analyzer import AudioAnalyzer
 from renderers.circle.circle_renderer import VisualizerRenderer
 from renderers.base_renderer import BaseRenderer
 from renderers.wave.wave_renderer import WaveRenderer
+from renderers.particles.particle_renderer import ParticleRenderer
 
 WINDOW_SIZE = (800, 600)
 START_FULLSCREEN = False  # posar a True per arrencar directament a pantalla completa
@@ -19,7 +20,7 @@ def main():
     analyzer = AudioAnalyzer(chunk_size=2048, attack_time=0.03, release_time=0.15)
 
     # Llista de modes disponibles per anar alternant
-    renderer_classes = [WaveRenderer, VisualizerRenderer]
+    renderer_classes = [WaveRenderer, VisualizerRenderer, ParticleRenderer]
     current_index = 0
     fullscreen = START_FULLSCREEN
 
